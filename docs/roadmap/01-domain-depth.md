@@ -49,10 +49,21 @@ leaves the database in a state your domain rules say is impossible (an org with 
 - Two common shapes — prototype both on paper before writing code:
   - a unit of work you `begin()`, that hands out transaction-scoped ports and is then committed:
     ```rust
-    trait UnitOfWork { fn organizations(&mut self) -> &mut dyn OrganizationRepository; /* ... */ async fn commit(self) -> Result<..>; }
+    #[async_trait]
+    trait UnitOfWork: Send {
+        fn organizations(&mut self) -> &mut dyn OrganizationRepository; /* ... */
+        async fn commit(self: Box<Self>) -> Result<..>;
+    }
     ```
+    `commit` takes `self: Box<Self>` because a method that takes `self` **by value** can't be called through
+    `dyn UnitOfWork` (the compiler doesn't know the size of the type behind the trait object). Boxing the receiver
+    makes it callable on a `Box<dyn UnitOfWork>`. (`#[async_trait]` is needed as well: native `async fn` in traits isn't usable as `dyn` yet — the repo already uses it.)
   - a closure-based `transaction(|tx| async { ... })` where the closure receives the transaction-scoped ports.
 - Ask: what happens if the caller forgets to commit? If they return early with `?`?
+- **Expect compiler fights.** Object safety (what a trait needs to be usable as `dyn Trait`) and lifetimes around
+  `&mut Transaction` are part of the exercise: handing out `&mut dyn OrganizationRepository` that borrows from the unit of work,
+  holding a `Transaction<'static, Postgres>` vs. a borrowed one, and `Send` bounds across `.await` will each produce errors you
+  have to understand rather than silence. Budget time for it and write down what each error taught you in the ADR.
 - Keep `sqlx::Transaction` out of `domain` — the domain should only see your own trait.
 - `TimeoutLayer` is currently a hard-coded 30 s. To test the drop, make the timeout configurable, or wrap the service call in
   `tokio::time::timeout` inside the test. Either way the effect on the future is the same: it is dropped at its current `.await`.
