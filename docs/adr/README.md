@@ -14,6 +14,7 @@ considered, and the consequences. The idea comes from Michael Nygard's "Document
 
 | Roadmap section | Decision |
 |---|---|
+| [0.6](../roadmap/00-foundations.md#06-error-format-decision) | Error format (`AppError` shape vs. RFC 9457 Problem Details) |
 | [1.1](../roadmap/01-domain-depth.md#11-organizations--unit-of-work) | Unit of work / transaction port design |
 | [1.3](../roadmap/01-domain-depth.md#13-projects--tasks) | Aggregate boundaries |
 | [1.3](../roadmap/01-domain-depth.md#13-projects--tasks) | Removing a member who has assigned tasks |
@@ -21,7 +22,6 @@ considered, and the consequences. The idea comes from Michael Nygard's "Document
 | [2.1](../roadmap/02-auth.md#21-refresh-tokens-with-rotation) | Refresh token storage |
 | [3.1](../roadmap/03-background-jobs.md#31-postgres-job-queue) | Queue choice |
 | [4.3](../roadmap/04-performance.md#43-caching-with-redis) | Cache placement (`Cache` port vs. decorator adapter) |
-| [5.3](../roadmap/05-operations.md#53-api-contract) | Error format |
 
 ## Index
 

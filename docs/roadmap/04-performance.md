@@ -19,6 +19,8 @@ make the code worse and the system no faster.
 **Tasks:**
 - [ ] Script in `scripts/` to seed realistic volume (e.g. 100 orgs, 10k users, 1M tasks)
 - [ ] Load test the main endpoints with `k6` or `oha`; record p50 / p95 / p99 and RPS
+- [ ] While the test runs, watch the `/metrics` endpoint from [0.5](00-foundations.md#05-basic-observability)
+      (latency histograms, DB pool usage) and note what it shows next to the load generator's numbers
 - [ ] Save the baseline numbers in this file (table below)
 
 | Endpoint | p50 | p95 | p99 | RPS | Notes |
@@ -85,7 +87,7 @@ keeping it correct when roles change is the real skill.
 - What is the cost of a stale cache entry for each thing you cache?
 - Cache-aside vs. write-through — which did you build?
 
-**Stretch (optional):** add cache hit/miss metrics (ties into [5.1](05-operations.md#51-observability)).
+**Stretch (optional):** add cache hit/miss metrics (extends the metrics from [0.5](00-foundations.md#05-basic-observability)).
 
 ## 4.4 Full-text search
 

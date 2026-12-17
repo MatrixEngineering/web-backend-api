@@ -26,7 +26,11 @@ fragile. A queue moves that work out of the request — and must never lose or d
 - [ ] Run N workers concurrently; stop cleanly using the existing `CancellationToken`
 - [ ] **Write an ADR:** queue choice (Postgres table vs. Redis vs. a broker) for this project's scale
 
-**Hints:** decide whether a claimed job's row lock is held while the job runs, or whether you mark it `running` and commit. Each has a failure mode.
+**Hints:**
+- Decide whether a claimed job's row lock is held while the job runs, or whether you mark it `running` and commit. Each has a failure mode.
+- Give each job run its own span (`job_id`, `kind`, `attempt`) like the request span from
+  [0.5](00-foundations.md#05-basic-observability), so worker logs are as searchable as request logs.
+  Queue-depth and failed-job metrics come later, in [5.1](05-operations.md#51-observability).
 
 **Done when:**
 - A test with two workers and many jobs shows no job processed twice and none skipped.

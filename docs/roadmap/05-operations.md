@@ -1,117 +1,133 @@
 # Phase 5 — Operations
 
-**Goal:** run the service like a production system: observable, well-checked, documented, deployed.
+**Goal:** run the service like a production system: traceable end to end, well-checked, documented,
+and deployed safely.
 
-**You will learn:** tracing and metrics, supply-chain checks, API contracts, deployment and safe migrations.
+**You will learn:** distributed tracing and SLOs, coverage and supply-chain hygiene, API contracts,
+lean images and safe migrations during deploys.
 
-(The core CI pipeline moved to [Phase 0](00-foundations.md#01-ci-pipeline).)
+(Earlier phases already did the groundwork: the core CI pipeline, `cargo audit`/`cargo deny` and the OpenAPI
+drift check are in [0.1](00-foundations.md#01-ci-pipeline), the first deploy is in
+[0.4](00-foundations.md#04-deploy-a-walking-skeleton), basic metrics and span fields are in
+[0.5](00-foundations.md#05-basic-observability), and the error format was decided in
+[0.6](00-foundations.md#06-error-format-decision). This phase finishes and hardens them.)
 
 ---
 
 ## 5.1 Observability
 
-**Already exists:** `/health` (liveness) and `/health/ready` (readiness, pings the DB through the
-`HealthIndicator` port); JSON vs. pretty logs are switched by the `LOG_JSON` env var
-(`crates/shared/src/observability.rs`); requests get a request id via `tower-http`.
+**Already exists:** everything from [0.5](00-foundations.md#05-basic-observability) — span fields
+(`request_id`, `user_id`, `org_id`), Prometheus metrics per route template, DB pool usage — plus `/health`
+(liveness) and `/health/ready` (readiness, pings the DB through the `HealthIndicator` port).
 
-**Remaining work:** request context in every log line, distributed tracing, metrics, and readiness that covers every dependency.
+**Remaining work:** distributed tracing, metrics for the background system, readiness that covers every
+dependency, and (optionally) an SLO.
 
-**Why it matters:** when something is slow or broken in production, logs, traces and metrics are all you have.
+**Why it matters:** when something is slow in production, one request crosses the handler, the service,
+SQL, Redis and a job queue. Logs and counters tell you *that* it is slow; a trace tells you *where*.
 
 **Read first:**
-- *Zero to Production in Rust* — Chapter 4, "Telemetry"
-- Google SRE book — "Monitoring Distributed Systems" (the four golden signals)
 - OpenTelemetry docs — "Traces" concepts; `tracing-opentelemetry` crate docs
+- Google SRE book — "Service Level Objectives" (for the stretch goal)
 
 **Tasks:**
-- [ ] Include `request_id`, `user_id`, `org_id` in log lines for a request (span fields)
 - [ ] OpenTelemetry tracing: one trace across handler → service → repository → SQL
 - [ ] Run Jaeger (or Grafana Tempo) in `docker-compose.yml` and look at a real trace
-- [ ] Prometheus metrics: request count/latency by route + status, DB pool usage, job queue depth, failed jobs
+- [ ] Metrics for the background system from Phase 3: job queue depth, jobs by status, failed/dead jobs, outbox lag
 - [ ] `/health/ready` also checks Redis (Phase 4) through the same port
 
-**Hints:** label metrics by route *template* (`/tasks/{id}`), never by raw path — think about why.
+**Hints:** a request that enqueues a job and the worker that runs it should be linkable — think about
+what you'd put in the job payload to continue the trace.
 
-**Done when:** you can open one slow request's trace and point at the slow span; a Prometheus scrape shows latency histograms per route; stopping Redis makes `/health/ready` return 503.
+**Done when:** you can open one slow request's trace and point at the slow span; a Prometheus scrape shows
+queue depth and failed-job counts; stopping Redis makes `/health/ready` return 503.
 
 **Self-check:**
 - From a single trace, can you tell why one request was slow?
-- What's "high cardinality" and why does it hurt metrics?
+- Should a failing Redis make the whole service "not ready"? What does your answer depend on?
 
 **Stretch (optional):** define one SLO (e.g. p99 latency of task list) and an alert on its burn rate.
 
 ## 5.2 Supply chain & coverage
 
-**Why it matters:** most of your binary is other people's code.
+**Already exists:** `cargo audit`, `cargo deny` and the OpenAPI drift check run in CI since
+[0.1](00-foundations.md#01-ci-pipeline).
 
-**Read first:** the `cargo-deny` book; RustSec advisory database (`cargo audit`)
+**Why it matters:** most of your binary is other people's code, and a green test suite says little about
+which of your code the tests actually run.
+
+**Read first:** the `cargo-llvm-cov` README; RustSec advisory database
 
 **Tasks:**
-- [ ] `cargo audit` in CI for known vulnerabilities
-- [ ] `cargo deny` for licenses, duplicate versions, banned crates
-- [ ] Code coverage report (`cargo llvm-cov`)
+- [ ] Code coverage report (`cargo llvm-cov`), published per PR
+- [ ] Scheduled weekly `cargo audit` run, so new advisories are found even when nobody opens a PR
+- [ ] Review the `cargo deny` config you wrote in 0.1: is it still strict enough with Phase 1–4 dependencies?
 
-**Hints:** decide up front what fails the build vs. what only warns.
+**Hints:** decide whether coverage is a number that must not drop, or just a report you read. Both are defensible; a hard gate on a number tends to produce bad tests.
 
-**Done when:** CI fails on a known-vulnerable dependency (try pinning an old version on a branch); a coverage report is published per PR.
+**Done when:** a coverage report is published per PR; the weekly audit has run at least once by itself.
 
 **Self-check:** what does coverage *not* tell you about test quality?
 
-**Stretch (optional):** a scheduled weekly `cargo audit` run, so advisories are found even without PRs.
+**Stretch (optional):** mutation testing (`cargo-mutants`) on the permission function from [1.2](01-domain-depth.md#12-memberships--rbac).
 
 ## 5.3 API contract
 
 **Already exists:** OpenAPI via `utoipa` with Swagger UI at `/swagger-ui` (non-production only),
-the `/api/v1` prefix, and a consistent `AppError` JSON shape (`{"error": {"type", "message", "fields"?}}`).
+the `/api/v1` prefix, the error format chosen in [0.6](00-foundations.md#06-error-format-decision), and the CI check from
+[0.1](00-foundations.md#01-ci-pipeline) that fails when the generated spec differs from the committed copy.
 
-**Remaining work:** keep the spec honest, decide whether to move to a standard error format, and document versioning.
+**Remaining work:** make sure every endpoint from Phases 1–4 is described correctly, and write down the versioning rules.
 
 **Why it matters:** clients build against your contract, not your code. A silent change breaks them.
 
 **Read first:**
-- RFC 9457 — "Problem Details for HTTP APIs"
 - utoipa docs
+- a short article or guide on API versioning and what counts as a breaking change (e.g. Stripe's or Google's API upgrade guides)
 
 **Tasks:**
-- [ ] Every Phase 1–4 endpoint is in the spec with request, response and error schemas
-- [ ] **Write an ADR:** error format — keep the current `AppError` shape or move to RFC 9457 Problem Details
+- [ ] Every Phase 1–4 endpoint is in the spec with request, response and error schemas (including `ETag`/`If-Match`, `Retry-After`, `Idempotency-Key`)
 - [ ] Document the versioning rules: what counts as a breaking change, when `/api/v2` would appear
-- [ ] CI check that fails when the generated spec changes without the committed copy being updated
+- [ ] Check that the error shape from 0.6 still matches what every endpoint actually returns
 
-**Hints:** export the spec to a file in a test, then diff it in CI.
+**Hints:** the drift check only proves the spec didn't change unexpectedly; it can't prove the spec is *true*.
+Think about how you'd test that a response matches its documented schema.
 
-**Done when:** the CI check fails on an undocumented response change; the ADR is accepted and the code matches it.
+**Done when:** the 0.1 check fails on an undocumented response change; the versioning rules are written down and linked from the README.
 
 **Self-check:** which changes are breaking for a client — adding a field, adding an enum variant, making a field required?
 
 **Stretch (optional):** generate a client from the spec and use it in one integration test.
 
-## 5.4 Containerize & deploy
+## 5.4 Image & deploy hardening
 
-**Already exists:** `main.rs` runs `db.migrate()` on every startup.
+**Already exists:** a multi-stage image, config from the environment and a separate migration step, all from
+[0.4](00-foundations.md#04-deploy-a-walking-skeleton), and a deployed app you have redeployed at the end of every phase.
 
-**Remaining work:** run migrations as a separate step, build a small image, and deploy.
+**Remaining work:** make the image lean and the deploy safe when more than one instance is involved.
 
-**Why it matters:** migrating on startup is fine for one instance; with several instances starting
-at once, or a migration that takes minutes, it causes failed deploys.
+**Why it matters:** migrating at startup is fine for one instance. With several instances starting at
+once, or a migration that takes minutes, a naive deploy runs it twice or serves traffic against a half-migrated schema.
 
 **Read first:**
-- *Zero to Production in Rust* — Chapter 5, "Going Live" (Docker, `cargo-chef`, deployment)
-- the `cargo-chef` README
+- PostgreSQL docs — "Advisory Locks" (how `sqlx migrate` avoids two migrators at once)
+- your host's docs on release commands / rolling deploys
 
 **Tasks:**
-- [ ] Multi-stage `Dockerfile` (build with cargo-chef, run on distroless/slim); keep the image small
-- [ ] Config only via environment variables; secrets never in the image
-- [ ] Move migrations out of `main.rs` into a separate step (a subcommand or `sqlx migrate run` in the deploy)
-- [ ] Deploy somewhere cheap (Fly.io, a VPS, or a local k8s like kind/k3d)
+- [ ] Shrink the image and record the size before and after (static linking, a smaller base, no build tools)
+- [ ] Measure cold-start time (container start → first successful `/health/ready`) and reduce it
+- [ ] Make the deploy run migrations **exactly once**, before the new version receives traffic (a release command, a k8s Job, or an init step)
+- [ ] Try starting two migrators at the same time and observe what happens
 
-**Hints:** keep `db.migrate()` available for local dev and tests — just not on the production startup path.
+**Hints:** the release profile in the root `Cargo.toml` optimises for size (`opt-level = "z"`). That is a
+trade-off to revisit once you have profiling numbers — decide it with data, and apply it here.
 
-**Done when:** the image builds in CI, it starts without running migrations, and a deploy runs migrations exactly once before the new version receives traffic.
+**Done when:** a deploy runs migrations exactly once before the new version gets traffic, and image size and
+cold-start numbers are recorded next to the 0.4 baseline.
 
 **Self-check:** what happens if two instances run the same migration at the same time?
 
-**Stretch (optional):** image size and cold-start time recorded and reduced.
+**Stretch (optional):** a deploy that rolls back automatically when the new version fails its readiness check.
 
 ## 5.5 Zero-downtime changes
 
