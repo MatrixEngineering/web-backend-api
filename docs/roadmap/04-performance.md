@@ -2,8 +2,8 @@
 
 **Goal:** measure first, then make it fast — and support real-time clients.
 
-**You will learn:** profiling queries, indexing, caching and invalidation, load testing,
-long-lived connections.
+**You will learn:** profiling queries and CPU, indexing, caching and invalidation, load testing,
+connection pools and backpressure, long-lived connections.
 
 ---
 
@@ -29,7 +29,11 @@ make the code worse and the system no faster.
 | `GET /api/v1/tasks/{id}` | | | | | |
 | `POST /api/v1/auth/login` | | | | | |
 
-**Hints:** the existing `tower_governor` limits will cap your load test — use a config/env switch for load tests, don't delete the limiter.
+**Hints:**
+- The existing `tower_governor` limits (or your own layer from [2.5](02-auth.md#25-rate-limiting)) will cap your load test — use a config/env switch for load tests, don't delete the limiter.
+- Note **which build profile** the server ran with. The root `Cargo.toml` release profile uses `opt-level = "z"` (optimise for size), which
+  is usually slower than `opt-level = 3`; see [4.6](#46-cpu-profiling). Re-measure once you've decided what production should use.
+- Do [4.6 CPU profiling](#46-cpu-profiling) right after this baseline, while the numbers are fresh.
 
 **Done when:** the table is filled in, with the machine and settings noted, and you can rerun the same test with one command.
 
@@ -132,11 +136,103 @@ keeping it correct when roles change is the real skill.
 
 **Stretch (optional):** let a reconnecting client resume from the last event it saw.
 
+## 4.6 CPU profiling
+
+(Numbered 4.6 so existing links stay stable; do it right after [4.1](#41-seed-data--baseline).)
+
+**Why it matters:** the baseline says *that* `POST /auth/login` is slow; only a profile says *where* the CPU went.
+"Is it argon2?" is a question you answer with a flamegraph, not with a guess.
+
+**Read first:**
+- the `cargo-flamegraph` README (and `perf`'s basics: what a sample is)
+- Brendan Gregg — "Flame Graphs" (how to read one)
+- the `tokio-console` README, and the Tokio topic guide on `tokio_unstable`
+
+**Tasks:**
+- [ ] Look at the root `Cargo.toml` `[profile.release]`: `opt-level = "z"` and `strip = true`. Explain in two sentences why
+      that hurts both throughput (size-optimised code, less inlining) and profiling (stripped symbols mean frames show as addresses)
+- [ ] Add a `[profile.profiling]` that `inherits = "release"` with `opt-level = 3`, `debug = true`, `strip = false`
+      (or `[profile.bench]`); keep `lto` / `codegen-units` the same as release so the profile resembles production
+- [ ] Run the load test from 4.1 against a `--profile profiling` build and record a `cargo flamegraph --profile profiling` capture of the login endpoint
+- [ ] **Answer with data: was it argon2?** Report what share of samples sit in the hashing function vs. everything else, and show how much it changes with the build profile
+- [ ] Run `tokio-console` (add `console-subscriber`, build with `RUSTFLAGS="--cfg tokio_unstable"`) and look at the `spawn_blocking` tasks the
+      hasher creates and at any task that is polled for a long time
+- [ ] Find one more hot spot in a non-auth endpoint (serialization? the logging layer?) and say whether it is worth fixing
+- [ ] **Write an ADR:** which release profile production uses (`opt-level` 3 vs. "z" vs. "s", `lto`, `strip`), with the image size
+      from [5.4](05-operations.md#54-image--deploy-hardening), the p99 numbers, and the argon2 cost as evidence
+
+**Hints:**
+- Symbols matter more than speed here: `debug = true` (or `debug = "line-tables-only"`) and `strip = false` are what make the graph readable.
+- On macOS `cargo flamegraph` uses `dtrace`, which needs elevated permissions; on Linux it uses `perf`. A Linux container or VM is fine.
+- Argon2's cost is *deliberate* (memory and time parameters). Don't "fix" it by weakening the parameters — see what OWASP's Password Storage Cheat Sheet recommends, and
+  check whether your hashing already runs off the async worker threads (it should be in `spawn_blocking`).
+
+**Done when:** you have a flamegraph committed or linked in the PR, a one-paragraph answer to "was it argon2?" with numbers, and an accepted
+ADR for the production profile; the 4.1 table notes which profile each number came from.
+
+**Self-check:**
+- What does a flamegraph's width mean, and what does its height mean?
+- Why can `opt-level = "z"` make a CPU-bound endpoint slower, and when is that a good trade anyway?
+- What would you see in `tokio-console` if you ran argon2 directly on an async worker thread instead of `spawn_blocking`?
+
+**Stretch (optional):** a differential flamegraph (before/after a change), or try PGO / a different allocator and record the effect.
+
+## 4.7 Connection pools & backpressure
+
+**Already exists:** `PgPool` with `max_connections` from config and an `acquire_timeout` of 3 s in
+`infra/database/postgres.rs`; a 30 s `TimeoutLayer`; per-IP rate limits.
+
+**Why it matters:** a service with no limit on concurrent work doesn't slow down gracefully under overload — it queues until
+everything times out. A small database pool is the first place that limit shows up, so make that behaviour deliberate instead of discovering it in an incident.
+
+**Read first:**
+- sqlx docs — `PoolOptions` (`max_connections`, `acquire_timeout`, `idle_timeout`, `max_lifetime`)
+- PostgreSQL wiki — "Number Of Database Connections" (why a smaller pool can be faster)
+- Google SRE book — "Handling Overload" and "Addressing Cascading Failures"
+- tower docs — `ConcurrencyLimitLayer`, `LoadShedLayer` (and `tower::load_shed::error::Overloaded`)
+
+**Tasks:**
+- [ ] **Pool sizing:** work out a starting value for `max_connections` from the Postgres server's limit, the number of app instances and the cores
+      on the database; write the reasoning down, then test two other values against the 4.1 load test
+- [ ] **Run out of pool on purpose:** set `max_connections = 2`, hit an endpoint that holds a connection for ~200 ms with ~50 concurrent clients, and record latency, status codes and what the `/metrics` pool gauge from
+      [0.5](00-foundations.md#05-basic-observability) shows
+- [ ] Make `acquire_timeout` expiry return **503** with `Retry-After` (not a generic 500), and log it at a level that doesn't flood
+- [ ] Add load shedding in front of the handlers: `ConcurrencyLimitLayer` (or a semaphore) plus `load_shed`, so excess requests get
+      an immediate **503** instead of queueing; choose the limit from your pool size and test it
+- [ ] Re-run the pool-of-2 test with shedding on and compare: tail latency, error rate, and whether the service recovers when the load stops
+- [ ] Check that health endpoints and `/metrics` are **not** shed or starved when the app is overloaded
+
+**Hints:**
+- `ConcurrencyLimit` makes callers wait in `poll_ready` (backpressure); `LoadShed` turns "not ready" into an immediate error. You need both ideas — be sure you know which one a request hits.
+- `load_shed` returns an error, not a response: it needs a `HandleErrorLayer` (or equivalent) to become a 503.
+- A request that waits 3 s for a connection has already used 3 s of its 30 s budget. Think about total timeouts: client, `TimeoutLayer`, `acquire_timeout`, `statement_timeout` ([1.1](01-domain-depth.md#11-organizations--unit-of-work)).
+
+**Done when:**
+- With a pool of 2 and 50 clients, you can show what happens without shedding (latency climbs, then timeouts) and with it (fast 503s, steady latency for the rest).
+- A pool-exhaustion error is a 503 with `Retry-After`, covered by a test.
+- `/health` still answers quickly during the overload test.
+
+**Self-check:**
+- Why can a bigger pool make the whole system slower?
+- What is backpressure, and why is "just queue it" a bad answer under sustained overload?
+- Who should retry a 503, and what stops all clients from retrying at once (see jitter in [3.2](03-background-jobs.md#32-retries--failures))?
+
+**Stretch (optional):** adaptive concurrency limits (e.g. a gradient/AIMD limiter) instead of a fixed number.
+
 ---
+
+### Break it on purpose
+
+Do each experiment on a copy of the stack, not production. For each one, write down what the logs, the HTTP responses
+and `/health/ready` actually showed — and whether that matched what you expected.
+
+- **Stop Redis** while the app is under load: which requests fail, which degrade, and does `/health/ready` say so?
+- **Make a query suddenly do a sequential scan:** drop the index you added in 4.2 (or the GIN index from 4.4) at seeded volume. How does p99 change, what does `EXPLAIN` show, and would your metrics have told you before a user did?
 
 ### Questions to answer for yourself
 
-- What was the actual bottleneck — database, CPU (argon2?), or network?
+- What was the actual bottleneck — database, CPU (argon2?), or network? (Show the flamegraph or the metric that proves it.)
+- What happens to a request when the pool is empty — and what *should* happen?
 - What is the cost of a stale cache entry for each thing you cache?
 - Why does real-time need pub/sub once you run more than one instance?
 - **Cache placement:** a `Cache` port called directly by services, or a decorator adapter such as

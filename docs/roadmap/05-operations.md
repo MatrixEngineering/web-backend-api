@@ -120,7 +120,7 @@ once, or a migration that takes minutes, a naive deploy runs it twice or serves 
 - [ ] Try starting two migrators at the same time and observe what happens
 
 **Hints:** the release profile in the root `Cargo.toml` optimises for size (`opt-level = "z"`). That is a
-trade-off to revisit once you have profiling numbers — decide it with data, and apply it here.
+trade-off you decide with data in [4.6](04-performance.md#46-cpu-profiling) (there is an ADR for it) — apply the result to the image here.
 
 **Done when:** a deploy runs migrations exactly once before the new version gets traffic, and image size and
 cold-start numbers are recorded next to the 0.4 baseline.
@@ -153,6 +153,12 @@ cold-start numbers are recorded next to the 0.4 baseline.
 **Stretch (optional):** add a lock timeout to migrations so one can't block production writes.
 
 ---
+
+### Break it on purpose
+
+- **Deploy a migration that locks a table under load:** run a load test against the deployed app and ship a migration that takes an `ACCESS EXCLUSIVE` lock (e.g. `ALTER TABLE ... ADD COLUMN` with a volatile default, which rewrites the table, or `CREATE INDEX` without `CONCURRENTLY`). How many requests failed or stalled, what did readiness show, and which `lock_timeout` would have limited the damage?
+
+For each one, write down what the logs, the HTTP responses and the health checks actually showed — and whether that matched what you expected.
 
 ### Questions to answer for yourself
 

@@ -120,7 +120,8 @@ in every 15 minutes. Refresh tokens solve that — and become the most valuable 
 limit and a stricter one on the auth routes (`register`, `login`).
 
 **Remaining work:** put rate limiting behind a **port** so the backend can change (Redis in
-[4.3](04-performance.md#43-caching-with-redis)), and add limits that are not just per IP.
+[4.3](04-performance.md#43-caching-with-redis)), add limits that are not just per IP, and write the
+middleware yourself as a `tower::Layer` + `Service` instead of using `tower_governor`.
 
 **Why it matters:** per-IP limits don't stop credential stuffing from many IPs against one account,
 and an in-process limiter stops working correctly once you run more than one instance.
@@ -128,25 +129,46 @@ and an in-process limiter stops working correctly once you run more than one ins
 **Read first:**
 - OWASP — Authentication Cheat Sheet (the brute-force / account lockout parts)
 - RFC 6585 — status 429; RFC 9110 — `Retry-After`
+- tower — the guide "Building a middleware from scratch" (in the `tower-rs/tower` repository, `guides/`), and the
+  docs of the `Service`, `Layer` and `ServiceExt` traits
 
 **Tasks:**
 - [ ] Define a `RateLimiter` port in `domain` (or `api`, if you decide it isn't a domain concern — note why)
 - [ ] In-memory adapter first, behaving like today's governor setup
+- [ ] Apply the limiter through a **hand-written `tower::Layer` + `Service`** (a `RateLimitLayer` that wraps any inner
+      service and calls the `RateLimiter` port), not through `tower_governor`. Key it by client IP for now
 - [ ] Add a per-**email** limit on login and forgot-password in addition to per IP
 - [ ] Return `429` with a `Retry-After` header
-- [ ] Decide whether to keep `tower_governor` for the global limit and use the port only for auth-specific limits
+- [ ] Replace `tower_governor` with your layer on the global and auth routes (or keep it for one of them and write down why)
 
-**Hints:** "per email" limits can be used to lock a victim out. Read what OWASP says about lockout vs. throttling.
+**Hints:**
+- "per email" limits can be used to lock a victim out. Read what OWASP says about lockout vs. throttling.
+- A layer sees the request before the body is parsed, so it can key on the IP or a header but not on the email in a JSON body.
+  Decide where the per-email check lives (e.g. the login service calling the same port) — the port is what's shared.
+- Start from the tower guide's `Timeout` example. In `poll_ready`, delegate to the inner service; in `call`, clone the
+  inner service the way the guide shows (and understand why a plain `self.inner.call(...)` inside an `async` block won't compile).
+- Test the `Service` directly with `tower::ServiceExt::oneshot`, no HTTP server needed.
 
 **Done when:** the 6th login attempt for the same email within the window → 429 with `Retry-After`, even when each attempt comes from a different IP (simulate via `ConnectInfo`).
+Your `Service` is also covered by a unit test that calls it directly and sees `429` + `Retry-After` on the over-limit call.
 
 **Self-check:**
 - Token bucket vs. fixed window vs. sliding window — trade-offs?
 - Why does an in-memory limiter break with two instances behind a load balancer?
+- What do `poll_ready` and **backpressure** mean in tower? What would your `RateLimitLayer` have to do in `poll_ready` if it
+  wanted to *wait* for capacity instead of returning 429 — and why is returning 429 the better choice for an HTTP API?
+- Why does `Layer::layer` take `&self` and produce a new `Service`; what is the difference between a `Layer` and a `Service`?
 
 **Stretch (optional):** different limits for authenticated vs. anonymous traffic.
 
 ---
+
+### Break it on purpose
+
+- **Clock skew on token expiry:** move the app's clock (or the token's `iat`/`exp`) a few minutes forward and back. Which tokens are rejected or accepted wrongly, and does your validation allow any leeway? What does the client see?
+- **Restart Postgres during a refresh:** fire a `POST /auth/refresh` and restart the database while it runs. Is the old refresh token still valid, revoked, or in between? Can the user recover without logging in again, and could a half-done rotation look like token reuse and revoke the whole family?
+
+For each one, write down what the logs, the HTTP responses and the health checks actually showed — and whether that matched what you expected.
 
 ### Questions to answer for yourself
 

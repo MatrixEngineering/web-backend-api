@@ -68,8 +68,51 @@ a self-inflicted one.
 **Self-check:**
 - Why add jitter to backoff?
 - Your system is "at-least-once". What does every job handler need to be, and why?
+  (The same problem exists at the HTTP edge: a client that times out will retry a `POST`. See
+  [3.2a Idempotency keys](#32a-idempotency-keys-on-task-creation).)
 
 **Stretch (optional):** an admin endpoint to list and replay dead jobs.
+
+### 3.2a Idempotency keys on task creation
+
+Part of 3.2: a client that gets a timeout on `POST` can't know if the task was created. Retrying blindly
+creates a duplicate; not retrying may lose the request. An `Idempotency-Key` header makes the retry safe.
+
+**Why it matters:** retries are only safe for operations that are idempotent. `PUT` and `DELETE` are by
+definition; `POST` is not, unless you make it so. Payment and ordering APIs all do this.
+
+**Read first:**
+- IETF draft — "The Idempotency-Key HTTP Header Field"
+- Stripe engineering blog — "Designing robust and predictable APIs with idempotency"
+
+**Tasks:**
+- [ ] Migration: `idempotency_keys` (`user_id`, `key`, `request_hash`, `response_status`, `response_body`, `created_at`),
+      unique on (`user_id`, `key`)
+- [ ] Accept an `Idempotency-Key` header on `POST /api/v1/.../tasks` (the task-creation endpoint from
+      [1.3](01-domain-depth.md#13-projects--tasks)). Store the key, a hash of the request (method + path + body) and the response
+- [ ] Same key + same body → return the **saved response** (same status and body), create nothing new
+- [ ] Same key + different body → **422**
+- [ ] Two identical requests at the same moment must not both run: decide what the second one gets (wait, or 409) and test it
+- [ ] Save the key and create the task in the **same transaction** (the unit of work from [1.1](01-domain-depth.md#11-organizations--unit-of-work))
+- [ ] Expire old keys (e.g. after 24 h) with a cleanup job on the queue from 3.1
+
+**Hints:**
+- Insert the key row first (`INSERT ... ON CONFLICT DO NOTHING`) and look at how many rows you got: the database does the race-proofing for you.
+- Don't save 5xx responses as the answer — the client should be able to retry those for real. Decide what you do with 4xx and write it down.
+- Scope the key by user (or org); two users sending the same key string must not collide or see each other's responses.
+
+**Done when:**
+- Posting the same body twice with one key creates one task and returns an identical response both times.
+- The same key with a different body returns 422 and creates nothing.
+- Firing 10 concurrent requests with one key creates exactly one task.
+- A key used by user A has no effect on user B.
+
+**Self-check:**
+- Why must the key and the task be written in the same transaction? What breaks if they aren't?
+- Which part of an idempotency system has to be "exactly once", and how does the unique constraint give you that?
+- How long should keys live, and what does a client see after they expire?
+
+**Stretch (optional):** support the header on `POST` for projects and organizations through a reusable extractor or layer.
 
 ## 3.3 Outbox pattern
 
@@ -146,6 +189,13 @@ something outside the database.
 **Stretch (optional):** secret rotation with two valid secrets during the overlap.
 
 ---
+
+### Break it on purpose
+
+- **`kill -9` a worker in the middle of a job.** What state is the job row left in, how long until it runs again ([3.2](#32-retries--failures)), and did the side effect (email, webhook) happen once, twice or never?
+- **A webhook receiver that hangs for 60 s** (a local server that accepts the connection and never answers). Does the delivery have a timeout, do other jobs keep flowing, and what does the delivery log record?
+
+For each one, write down what the logs, the HTTP responses and the health checks actually showed — and whether that matched what you expected.
 
 ### Questions to answer for yourself
 

@@ -19,6 +19,8 @@ leaves the database in a state your domain rules say is impossible (an org with 
 - Martin Fowler, *Patterns of Enterprise Application Architecture* — "Unit of Work"
 - sqlx docs — `Transaction`, `Acquire`, and how `&mut *tx` is used as an executor
 - *Designing Data-Intensive Applications* (1st ed.) — Chapter 7, "Transactions" (the atomicity part)
+- Tokio docs — `tokio::select!`, the "Cancellation safety" section (a dropped future simply stops at its last `.await`)
+- PostgreSQL docs — `statement_timeout` and `idle_in_transaction_session_timeout`
 
 **Tasks:**
 - [ ] Migrations: `organizations` (`id`, `name`, `slug` unique, `created_at`, `updated_at`) and
@@ -34,6 +36,13 @@ leaves the database in a state your domain rules say is impossible (an org with 
 - [ ] Use it for "create org + owner membership"
 - [ ] `infra/repositories/organization_repository.rs` — `PgOrganizationRepository`
 - [ ] Endpoints: `POST /api/v1/organizations`, `GET /api/v1/organizations/{id}`, `GET /api/v1/organizations` (cursor paginated)
+- [ ] Set a Postgres `statement_timeout` (per connection via the pool's `after_connect`, or per transaction with `SET LOCAL`),
+      and review the pool's `acquire_timeout` (today `Duration::from_secs(3)` in `infra/database/postgres.rs`): what status
+      does a caller see when the pool is exhausted, and is that the right one? (Revisited in [4.7](04-performance.md#47-connection-pools--backpressure))
+- [ ] Answer by experiment: **what happens to an open transaction when the request future is dropped by
+      `TimeoutLayer`?** Write a test that starts "create org + owner", stalls inside the transaction (e.g. `pg_sleep`),
+      lets the timeout fire, and then asserts: no organization row, the connection went back to the pool, and
+      `pg_stat_activity` shows no session stuck `idle in transaction`
 - [ ] **Write an ADR:** unit of work design (which shape you chose and why)
 
 **Hints:**
@@ -45,16 +54,22 @@ leaves the database in a state your domain rules say is impossible (an org with 
   - a closure-based `transaction(|tx| async { ... })` where the closure receives the transaction-scoped ports.
 - Ask: what happens if the caller forgets to commit? If they return early with `?`?
 - Keep `sqlx::Transaction` out of `domain` — the domain should only see your own trait.
+- `TimeoutLayer` is currently a hard-coded 30 s. To test the drop, make the timeout configurable, or wrap the service call in
+  `tokio::time::timeout` inside the test. Either way the effect on the future is the same: it is dropped at its current `.await`.
 
 **Done when:**
 - Integration tests cover create / get / list, and a duplicate slug returns 409.
 - A test forces the membership insert to fail → **no** organization row exists afterwards.
 - `domain` still has no `sqlx` dependency (`cargo tree -p domain`).
+- The cancellation test passes and its result (what sqlx does with the dropped transaction) is written in the ADR.
+- A statement that runs longer than `statement_timeout` fails with a clear error instead of holding a connection.
 
 **Self-check:**
 - What does "atomic" mean in ACID, and what does it *not* guarantee?
 - Why can't each repository just open its own transaction?
 - How would your design let a future `OutboxPort` join the same transaction without changing the domain service's signature much?
+- Is your unit of work cancellation-safe? What state can the database and the pool be left in if the future is dropped at each `.await`?
+- Why does `statement_timeout` not replace the HTTP timeout, and the other way round?
 
 **Stretch (optional):** make the transaction port usable from tests with an in-memory fake that also supports rollback.
 
@@ -163,6 +178,13 @@ silently wins and the first person's change is lost.
 **Stretch (optional):** reproduce a lost update under `READ COMMITTED` with two `psql` sessions, then show `REPEATABLE READ` catching it.
 
 ---
+
+### Break it on purpose
+
+- **Use up the connection pool:** set `max_connections` very low, hold connections open in a few slow requests (or `pg_sleep` inside a transaction) and send more requests. What status and latency does the next caller get, and does `/health/ready` still pass?
+- **Kill the process in the middle of creating an org** (`kill -9` while the transaction is open, e.g. after the org insert and before the membership insert). After restart, is there an org without an owner? Check with SQL, not with the API.
+
+For each one, write down what the logs, the HTTP responses and the health checks actually showed — and whether that matched what you expected.
 
 ### Questions to answer for yourself
 

@@ -105,6 +105,29 @@ turns 400 hours of coding into skills you can explain in an interview.
 
 **Hints:** keep PRs small enough to review in 15 minutes. If a task is bigger, split the branch.
 
+**Testing strategy**
+
+Three places for tests, each with a different job. Pick the cheapest one that can fail for the reason you care about.
+
+| Where | What it tests | Dependencies | Runs |
+|-------|---------------|--------------|------|
+| `crates/domain` (`#[cfg(test)]` / `tests/`) | business rules: services, state machines, permission functions | in-memory **fakes** of the ports; **no database**, no HTTP | in milliseconds |
+| `crates/api/tests/api` | HTTP behaviour: routing, status codes, extractors, JSON shapes, auth middleware | the real router with **fake repositories** (e.g. `InMemoryUserRepository` in `tests/api/common.rs`) | fast, no database |
+| `crates/api/tests/integration` | the whole stack, including SQL, constraints and transactions | a real Postgres through `sqlx::test` (a fresh database per test) | slower, needs Postgres |
+
+Rule of thumb: a business rule gets a domain unit test; a status code or response shape gets an `api` test; anything about
+SQL, constraints, transactions or concurrency gets an integration test. The "write the test first" step below means the *cheapest test that can express the behaviour*, plus one integration test for the happy path.
+
+Today there are **no unit tests in `crates/domain`** — all behaviour is checked through HTTP. Phase 1's rules (permissions, the task state machine) would be painful to test that way.
+
+- [ ] Reuse the existing `InMemoryUserRepository` (today in `crates/api/tests/api/common.rs`) for domain tests: move it to somewhere both can use it
+      (a `test-support` feature on `domain`, or a small dev-only crate) — and decide which, without letting test code leak into production builds
+- [ ] Write the first domain unit tests for `UserService` using that fake (e.g. duplicate email is rejected; a stored password is hashed, not plain), with no database and no HTTP
+- [ ] Note in the project README which of the three places each new kind of test goes
+
+**Stretch (optional) for testing:** property-based tests with `proptest` for the task state machine from
+[1.3](01-domain-depth.md#13-projects--tasks): for any sequence of status changes, the task never leaves a valid state and `Cancelled`/`Done` are terminal.
+
 **Per task**
 1. Create a branch per task: `feat/1.1-organizations`, `fix/...`, `docs/...`.
 2. Write the integration test that describes the behaviour **first**, see it fail for the right reason.
@@ -128,10 +151,11 @@ turns 400 hours of coding into skills you can explain in an interview.
 **Journal**
 - At the end of each quarter, write a short retrospective in `docs/journal/` (see the schedule in [README.md](README.md)).
 
-**Done when:** the first Phase 1 PR uses the template and links any ADR it creates.
+**Done when:** the first Phase 1 PR uses the template and links any ADR it creates, and `cargo test -p domain` runs real tests with no database.
 
 **Self-check:**
 - Why write the test before the code — what does it catch that writing it after doesn't?
+- For a new rule, how do you decide between a domain unit test, an `api` test and an integration test?
 - What makes a decision "ADR-worthy" vs. just a code comment?
 
 **Stretch (optional):** add a PR template file under `.github/` so the description sections appear automatically.
@@ -258,3 +282,17 @@ few clients exist is a breaking change; changing it now costs an afternoon. This
 - Why return the request id in an error response?
 
 **Stretch (optional):** add an `instance` or `trace_id` field that links an error to the log line for the request.
+
+---
+
+### Break it on purpose
+
+- **Stop Postgres** while the app is running (`docker compose stop`, or stop the managed database in the deployed skeleton). What do `/health/ready` and a normal request return, how long do they take, and what do the logs say? Start it again: does the app recover without a restart?
+
+For each one, write down what the logs, the HTTP responses and the health checks actually showed — and whether that matched what you expected.
+
+### Questions to answer for yourself
+
+- What does a green CI run actually guarantee, and what can still be broken?
+- Which part of the first deploy was harder than the code, and how will you make it boring?
+- What's the difference between liveness and readiness, and what should each check?

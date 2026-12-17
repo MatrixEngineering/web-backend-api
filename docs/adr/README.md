@@ -22,6 +22,7 @@ considered, and the consequences. The idea comes from Michael Nygard's "Document
 | [2.1](../roadmap/02-auth.md#21-refresh-tokens-with-rotation) | Refresh token storage |
 | [3.1](../roadmap/03-background-jobs.md#31-postgres-job-queue) | Queue choice |
 | [4.3](../roadmap/04-performance.md#43-caching-with-redis) | Cache placement (`Cache` port vs. decorator adapter) |
+| [4.6](../roadmap/04-performance.md#46-cpu-profiling) | Production release profile (`opt-level`, `lto`, `strip`) |
 
 ## Index
 
