@@ -1,9 +1,9 @@
-``web backenda api``
+# Web Backend API
 
 ## Local development
 
 ```sh
-cp env.exmaple .env                 # then add DATABASE_URL (used by sqlx macros / tests), e.g.
+cp env.example .env                 # then add DATABASE_URL (used by sqlx macros / tests), e.g.
                                     # DATABASE_URL=postgres://web-app:web-app@localhost:5432/web-app
 docker compose up -d                # start Postgres (waits on healthcheck with --wait)
 cargo run -p api                    # applies migrations on startup (see note below on first build)
@@ -12,7 +12,7 @@ docker compose down -v              # stop and delete the data volume
 ```
 
 Note: `APPLICATION__ENVIRONMENT` defaults to `production` when unset (no Swagger UI, strict CORS);
-`env.exmaple` sets it to `development` for local use.
+`env.example` sets it to `development` for local use.
 
 sqlx's compile-time query checks run against the live database, so on a fresh DB the first build fails
 with `relation "users" does not exist`. Either build offline using the checked-in `.sqlx` data

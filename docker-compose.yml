@@ -1,4 +1,4 @@
-# Local development services. Credentials match env.exmaple.
+# Local development services. Credentials match env.example.
 #   docker compose up -d      start Postgres
 #   docker compose down -v    stop and wipe data
 services:
