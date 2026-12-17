@@ -15,6 +15,11 @@ using each feature to practice a real backend skill.
   Every new external thing (cache, email, queue) gets a **port** in `domain` and an **adapter** in `infra`.
 - Design decisions get an ADR in [`docs/adr/`](../adr/README.md).
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --workspace` pass before merging (CI enforces it from Phase 0).
+- **Write your self-check answers down.** When a section is done, answer its **Self-check** questions (and the
+  phase's closing questions) in writing in `docs/journal/answers/phase-N.md` (`phase-0.md` … `phase-5.md`). An answer you
+  only said out loud, or only thought, hasn't been tested — writing shows you where you're vague.
+- **Get outside review at least once per phase:** a friend, the Rust community (forum, Discord, a Reddit code-review thread), or an
+  AI review of the diff. Link it from the PR. Reviewing your own PRs is a good habit but isn't enough on its own — you share your own blind spots.
 - **Redeploy at the end of every phase.** The walking skeleton from [0.4](00-foundations.md#04-deploy-a-walking-skeleton)
   stays alive all year; a phase isn't done until the new version is running there and `/health/ready` is green.
 
@@ -52,9 +57,41 @@ If you only do three things: **1.1 Organizations + unit of work**, **1.2 Members
 | November | 44–47 | 4.7 Connection pools & backpressure (Phase 4 done by week 44). Phase 5 starts week 45: 5.1 Observability, 5.2 Supply chain, 5.3 API contract, 5.4 Image & deploy hardening begins |
 | December | 48–52 | 5.4 finished, 5.5 Zero-downtime (Phase 5 done by week 50). **Slack** week 51: polish the project README and architecture overview, final redeploy. **Q4 + year review** week 52 |
 
-**Review weeks:** re-read your ADRs and PR "what I learned" notes, re-answer the self-check questions
-out loud, and write a short retrospective in `docs/journal/` (e.g. `docs/journal/2027-q1.md`):
-what went well, what was harder than expected, what to change next quarter.
+**Review weeks:** re-read your ADRs and PR "what I learned" notes, then re-read your written answers in
+`docs/journal/answers/phase-N.md` for the phases you worked on this quarter. Pick a handful and **re-answer them from memory**,
+in writing, before looking; compare, and correct the answers file where you were wrong. Then write a short retrospective in
+`docs/journal/` (e.g. `docs/journal/2027-q1.md`): what went well, what was harder than expected, what to change next quarter.
+
+## Cut list
+
+Estimates will be wrong. **If a phase runs more than 50% over its estimate, drop its stretch goals first, then cut whole sections
+in this order: 4.5, 4.4, 3.5, 5.5.** Cutting is fine; silently dragging a phase into the next one isn't. Write a line in the
+retrospective saying what you cut and why. (The "three things" above are never on the list.)
+
+## Monthly system design question
+
+Once a month, take one design question, **on paper, before you build the related feature**, and write the answer
+in `docs/journal/` (e.g. `docs/journal/design/2027-03.md`): requirements and numbers first, then components, data model, failure modes
+and trade-offs. Time-box it to about 90 minutes. At the end of the month (or after the related section), compare your design with what
+you actually built and note the differences.
+
+| Month | Question | Closest sections |
+|-------|----------|------------------|
+| January | Design a CI pipeline for a monorepo | [0.1](00-foundations.md#01-ci-pipeline) |
+| February | Design multi-tenant authorization | [1.2](01-domain-depth.md#12-memberships--rbac), [1.3](01-domain-depth.md#13-projects--tasks) |
+| March | Design optimistic concurrency for a collaborative editor | [1.4](01-domain-depth.md#14-optimistic-locking) |
+| April | Design a session / token system | [2.1](02-auth.md#21-refresh-tokens-with-rotation), [2.2](02-auth.md#22-logout--session-management) |
+| May | Design a distributed rate limiter | [2.5](02-auth.md#25-rate-limiting), [4.3](04-performance.md#43-caching-with-redis) |
+| June | Design a job queue | [3.1](03-background-jobs.md#31-postgres-job-queue), [3.2](03-background-jobs.md#32-retries--failures) |
+| July | Design a webhook delivery system | [3.3](03-background-jobs.md#33-outbox-pattern), [3.5](03-background-jobs.md#35-outgoing-webhooks) |
+| August | Design a cache for a read-heavy API | [4.3](04-performance.md#43-caching-with-redis) |
+| September | Design live updates for 100k clients | [4.5](04-performance.md#45-real-time-updates) |
+| October | Design an observability stack | [0.5](00-foundations.md#05-basic-observability), [5.1](05-operations.md#51-observability) |
+| November | Design zero-downtime database migrations | [5.5](05-operations.md#55-zero-downtime-changes) |
+| December | Design this whole app on a whiteboard, in 45 minutes | everything |
+
+Because the schedule above slips as phases take longer, from about August on the question runs ahead of the work
+by up to a month or two. That's intended: you design first, build later, and the comparison afterwards is where you learn most.
 
 ## Progress
 

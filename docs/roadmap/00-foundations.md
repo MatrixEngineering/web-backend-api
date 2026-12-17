@@ -134,6 +134,7 @@ Today there are **no unit tests in `crates/domain`** — all behaviour is checke
 3. Implement until it passes. Keep the commit history readable.
 4. Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace` locally.
 5. Open a PR, even though you're the only reviewer. Wait at least a few hours, then review your own diff.
+6. Once per phase, also get an **outside review** of one PR (a friend, the Rust community, or an AI review of the diff) and note in the PR what changed because of it.
 
 **PR description template**
 ```
@@ -150,8 +151,11 @@ Today there are **no unit tests in `crates/domain`** — all behaviour is checke
 
 **Journal**
 - At the end of each quarter, write a short retrospective in `docs/journal/` (see the schedule in [README.md](README.md)).
+- When you finish a section, **write** your answers to its self-check questions in `docs/journal/answers/phase-N.md`
+  (`phase-0.md` for this phase). Don't just say them out loud. Review weeks re-use these files.
+- Once a month, write the design answer for the [monthly system design question](README.md#monthly-system-design-question).
 
-**Done when:** the first Phase 1 PR uses the template and links any ADR it creates, and `cargo test -p domain` runs real tests with no database.
+**Done when:** `docs/journal/answers/phase-0.md` exists with your written answers for 0.1–0.3; the first Phase 1 PR uses the template and links any ADR it creates, and `cargo test -p domain` runs real tests with no database.
 
 **Self-check:**
 - Why write the test before the code — what does it catch that writing it after doesn't?
