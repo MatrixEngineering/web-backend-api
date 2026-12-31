@@ -93,26 +93,24 @@ impl TokenService for JwtTokenService {
             exp: now + self.ttl.as_secs() as usize,
         };
 
-        encode(
-            &Header::new(Algorithm::HS256),
-            &claims,
-            &EncodingKey::from_secret(secret.expose_secret().as_bytes()),
-        )
-        .map_err(|e| TokenError::Internal(anyhow::anyhow!(e).context("failed to encode jwt")))
+        let encoding_key = EncodingKey::from_secret(secret.expose_secret().as_bytes())
+            .map_err(|e| TokenError::Internal(anyhow::anyhow!(e).context("invalid jwt secret")))?;
+
+        encode(&Header::new(Algorithm::HS256), &claims, &encoding_key)
+            .map_err(|e| TokenError::Internal(anyhow::anyhow!(e).context("failed to encode jwt")))
     }
 
     fn verify(&self, token: &str) -> Result<AuthClaims, TokenError> {
         let secret = self.secret.as_ref().ok_or(TokenError::Invalid)?;
-
-        let data = decode::<Claims>(
-            token,
-            &DecodingKey::from_secret(secret.expose_secret().as_bytes()),
-            &make_validation(),
-        )
-        .map_err(|e| match e.kind() {
-            ErrorKind::ExpiredSignature => TokenError::Expired,
-            _ => TokenError::Invalid,
-        })?;
+        let decoding_key = DecodingKey::from_secret(secret.expose_secret().as_bytes())
+            .map_err(|_| TokenError::Invalid)?;
+        let data =
+            decode::<Claims>(token, &decoding_key, &make_validation()).map_err(|e| {
+                match e.kind() {
+                    ErrorKind::ExpiredSignature => TokenError::Expired,
+                    _ => TokenError::Invalid,
+                }
+            })?;
 
         let claims = data.claims;
         Ok(AuthClaims {
@@ -157,7 +155,7 @@ mod tests {
         encode(
             &Header::new(Algorithm::HS256),
             &payload,
-            &EncodingKey::from_secret(secret.as_bytes()),
+            &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
         )
         .unwrap()
     }
