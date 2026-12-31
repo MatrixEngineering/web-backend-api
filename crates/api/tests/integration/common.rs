@@ -44,7 +44,7 @@ fn make_token(role: &str) -> String {
             exp: 9_999_999_999,
             iat: 0,
         },
-        &EncodingKey::from_secret(TEST_JWT_SECRET.as_bytes()),
+        &EncodingKey::from_secret(TEST_JWT_SECRET.as_bytes()).unwrap(),
     )
     .unwrap()
 }
