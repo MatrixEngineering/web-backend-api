@@ -250,7 +250,7 @@ async fn wrong_secret_token_returns_401() {
             exp: 9_999_999_999,
             iat: 0,
         },
-        &EncodingKey::from_secret(b"completely-wrong-secret-key-here!"),
+        &EncodingKey::from_secret(b"completely-wrong-secret-key-here!").unwrap(),
     )
     .unwrap();
 
